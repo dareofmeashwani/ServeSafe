@@ -112,9 +112,6 @@ function BrowserApp() {
   // ── Tabs ────────────────────────────────────────────────────────────────────
   const [tabs, setTabs] = useState([])
   const [activeId, setActiveId] = useState(null)
-  // Tracks background tabs whose BrowserView hasn't been created yet.
-  // Map<tabId, url> — populated in openNewTab, consumed in switchTab/closeTab.
-  const lazyTabsRef = useRef(new Map())
 
   // ── Panels ──────────────────────────────────────────────────────────────────
   const [showHistory, setShowHistory] = useState(false)
@@ -244,11 +241,24 @@ function BrowserApp() {
       ),
 
       // Tab opened from context menu (Open Link in New Tab, etc.)
-      api.on('tab-created', ({ tabId, url, incognito, switchTo }) => {
-        setTabs(prev => [...prev, {
-          id: tabId, url: url || '', title: 'New Tab', favicon: null,
+      api.on('tab-created', ({ tabId, url, incognito, switchTo, openerTabId }) => {
+        let title = 'New Tab'
+        if (url) {
+          try { title = new URL(url).hostname.replace(/^www\./, '') || url } catch { title = url }
+        }
+        const tab = {
+          id: tabId, url: url || '', title, favicon: null,
           loading: !!url, canGoBack: false, canGoForward: false, incognito: !!incognito,
-        }])
+        }
+        // Insert immediately to the right of the opener tab, pushing the rest
+        // right. Fall back to appending if the opener isn't found.
+        setTabs(prev => {
+          const at = prev.findIndex(t => t.id === openerTabId)
+          if (at === -1) return [...prev, tab]
+          const next = [...prev]
+          next.splice(at + 1, 0, tab)
+          return next
+        })
         if (switchTo) setActiveId(tabId)
       }),
 
@@ -314,19 +324,12 @@ function BrowserApp() {
     setTabs(prev => prev.map(t => t.id === id ? { ...t, ...patch } : t)), [])
 
   const openNewTab = useCallback(async (url = '') => {
-    if (activeId == null) {
-      // First tab — create immediately and activate
-      const id = await api.createTab(url || undefined)
-      setTabs(prev => [...prev, { id, url: url || '', title: 'New Tab', favicon: null, loading: !!url, canGoBack: false, canGoForward: false, incognito: false }])
-      setActiveId(id)
-      return id
-    }
-    // Background tab — defer BrowserView creation until first interaction
-    const id = `tab_${Date.now()}`
-    lazyTabsRef.current.set(id, url || '')
-    setTabs(prev => [...prev, { id, url: url || '', title: 'New Tab', favicon: null, loading: false, canGoBack: false, canGoForward: false, incognito: false }])
+    // The + button / Cmd+T always opens a foreground tab and switches to it.
+    const id = await api.createTab(url || undefined)
+    setTabs(prev => [...prev, { id, url: url || '', title: 'New Tab', favicon: null, loading: !!url, canGoBack: false, canGoForward: false, incognito: false }])
+    setActiveId(id)
     return id
-  }, [activeId])
+  }, [])
 
   const openIncognitoTab = useCallback(async (url = '') => {
     const id = await api.createIncognitoTab(url || undefined)
@@ -336,7 +339,6 @@ function BrowserApp() {
   }, [])
 
   const closeTab = useCallback(async (id) => {
-    lazyTabsRef.current.delete(id)  // no-op if not lazy
     await api.closeTab(id)
     setTabs(prev => {
       const next = prev.filter(t => t.id !== id)
@@ -359,16 +361,8 @@ function BrowserApp() {
   }, [activeId, openNewTab])
 
   const switchTab = useCallback(async (id) => {
-    if (lazyTabsRef.current.has(id)) {
-      const url = lazyTabsRef.current.get(id)
-      lazyTabsRef.current.delete(id)
-      // First interaction — create and show the BrowserView now
-      await api.createTab(url || undefined, { tabId: id })
-      setActiveId(id)
-      return
-    }
     await api.switchTab(id)
-    setActiveId(id)  // must be immediate — BrowserView already swapped
+    setActiveId(id)  // immediate — BrowserView already swapped in the main process
   }, [])
 
   const moveTab = useCallback((fromId, toId) => {

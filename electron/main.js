@@ -829,11 +829,11 @@ function createBrowserView(ws, tabId, url = 'about:blank', { incognito = false, 
 }
 
 // ─── Context menu for BrowserViews ────────────────────────────────────────────
-function openInNewTab(ws, url, switchTo = true, incognito = false) {
+function openInNewTab(ws, url, switchTo = true, incognito = false, openerTabId = null) {
   const newTabId = `tab_${Date.now()}`
   createBrowserView(ws, newTabId, url, { incognito, background: !switchTo })
   if (switchTo) showTab(ws, newTabId)
-  sendToWindow(ws, 'tab-created', { tabId: newTabId, url, incognito, switchTo })
+  sendToWindow(ws, 'tab-created', { tabId: newTabId, url, incognito, switchTo, openerTabId })
 }
 
 function setupContextMenu(ws, view, tabId) {
@@ -843,8 +843,8 @@ function setupContextMenu(ws, view, tabId) {
     // Link actions
     if (params.linkURL) {
       sections.push([
-        { label: 'Open Link in Background Tab', click: () => openInNewTab(ws, params.linkURL, false, incognitoTabs.has(tabId)) },
-        { label: 'Open Link in New Tab', click: () => openInNewTab(ws, params.linkURL, true, incognitoTabs.has(tabId)) },
+        { label: 'Open Link in Background Tab', click: () => openInNewTab(ws, params.linkURL, false, incognitoTabs.has(tabId), tabId) },
+        { label: 'Open Link in New Tab', click: () => openInNewTab(ws, params.linkURL, false, incognitoTabs.has(tabId), tabId) },
         { label: 'Copy Link Address', click: () => clipboard.writeText(params.linkURL) },
       ])
     }
@@ -852,7 +852,7 @@ function setupContextMenu(ws, view, tabId) {
     // Image actions
     if (params.mediaType === 'image' && params.srcURL) {
       sections.push([
-        { label: 'Open Image in New Tab', click: () => openInNewTab(ws, params.srcURL, true, incognitoTabs.has(tabId)) },
+        { label: 'Open Image in New Tab', click: () => openInNewTab(ws, params.srcURL, true, incognitoTabs.has(tabId), tabId) },
         { label: 'Save Image As…', click: () => view.webContents.downloadURL(params.srcURL) },
         { label: 'Copy Image Address', click: () => clipboard.writeText(params.srcURL) },
       ])
@@ -878,7 +878,8 @@ function setupContextMenu(ws, view, tabId) {
             ws,
             `https://www.google.com/search?q=${encodeURIComponent(params.selectionText.trim())}`,
             true,
-            incognitoTabs.has(tabId)
+            incognitoTabs.has(tabId),
+            tabId
           ),
         },
       ])
@@ -894,7 +895,7 @@ function setupContextMenu(ws, view, tabId) {
     // Page actions
     sections.push([
       { label: 'Save Page As…', click: () => view.webContents.downloadURL(params.pageURL) },
-      { label: 'View Page Source', click: () => openInNewTab(ws, `view-source:${params.pageURL}`, true) },
+      { label: 'View Page Source', click: () => openInNewTab(ws, `view-source:${params.pageURL}`, true, incognitoTabs.has(tabId), tabId) },
     ])
 
     // Developer tools (dev only)
@@ -929,6 +930,7 @@ function showTab(ws, tabId) {
   const active = ws.browserViews.get(tabId)
   if (!active) return
 
+  // Background tabs defer their load until first shown — load now.
   if (active._pendingUrl) {
     const pending = active._pendingUrl
     delete active._pendingUrl
@@ -942,37 +944,14 @@ function showTab(ws, tabId) {
     return
   }
 
-  const activeIsBlank = (() => {
-    const u = active.webContents.getURL()
-    return !u || u === 'about:blank'
-  })()
-
-  // Keep inactive tabs ATTACHED (not removed) so Chromium still reports them as
-  // visible and their audio/video keeps playing after a tab switch. The active
-  // view is raised on top to cover them. When the active tab is the blank
-  // new-tab page (which must render React underneath), park the others
-  // off-screen so they don't paint over the UI while still staying "visible".
+  // Exactly one view is attached at a time. Detaching the others keeps the
+  // compositor to a single BrowserView — stacking multiple full-size views
+  // freezes pages and corrupts rendering across tabs. Detached webContents stay
+  // alive (backgroundThrottling is off) so their audio keeps playing.
   ws.browserViews.forEach((view, id) => {
-    if (id === tabId) return
-    const u = view.webContents.getURL()
-    if (!u || u === 'about:blank') {
-      ws.win.removeBrowserView(view)
-      return
-    }
-    if (!ws.win.getBrowserViews().includes(view)) ws.win.addBrowserView(view)
-    if (activeIsBlank) {
-      // Off-screen but attached → playback continues, nothing painted on top of React.
-      view.setBounds({ x: -20000, y: 0, width: 800, height: 600 })
-    } else {
-      const [w, h] = ws.win.getContentSize()
-      view.setBounds({ x: 0, y: ws.chromeHeight, width: w, height: Math.max(1, h - ws.chromeHeight) })
-    }
+    if (id !== tabId) ws.win.removeBrowserView(view)
   })
-
   layoutBrowserView(ws, active)
-  if (!activeIsBlank && ws.win.getBrowserViews().includes(active)) {
-    ws.win.setTopBrowserView(active)
-  }
 }
 
 // ─── History ───────────────────────────────────────────────────────────────────
