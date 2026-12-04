@@ -31,6 +31,8 @@ const DEFAULT_SETTINGS = {
   minTlsVersion: 'tls1.2',
   dnsProvider: 'cloudflare',
   customDohUrl: '',
+  proxyEnabled: false,
+  proxyUrl: '',
 }
 
 function getSettings() {

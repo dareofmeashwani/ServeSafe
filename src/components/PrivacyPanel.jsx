@@ -25,10 +25,11 @@ export function PrivacyPanel({ onClose, activeTabId, trackerCount, adCount, cryp
   const [autoLockMinutes, setAutoLockMinutes] = useState(5)
   const [appLockEnabled, setAppLockEnabled] = useState(true)
   const [customDoh, setCustomDoh] = useState('')
+  const [proxyUrl, setProxyUrl] = useState('')
   const t = useT()
 
   useEffect(() => {
-    window.browser.getPrivacySettings().then(s => { setSettings(s); setCustomDoh(s.customDohUrl || '') })
+    window.browser.getPrivacySettings().then(s => { setSettings(s); setCustomDoh(s.customDohUrl || ''); setProxyUrl(s.proxyUrl || '') })
     window.browser.getPermissions().then(setPermissions)
     window.browser.getPermissionDefaults?.().then(d => setPermDefaults(d || {}))
     window.browser.getAutoLockMinutes?.().then(m => setAutoLockMinutes(m ?? 5))
@@ -203,6 +204,40 @@ export function PrivacyPanel({ onClose, activeTabId, trackerCount, adCount, cryp
                       }}
                     />
                     <div className="privacy-toggle-desc" style={{ marginTop: 4 }}>{t.dnsCustomUrlNote}</div>
+                  </div>
+                </div>
+              )}
+
+              {/* Proxy — IP-level privacy. Off by default; no traffic is routed until
+                  enabled AND a valid proxy URL is supplied (validated in the main process). */}
+              <div className="privacy-toggle-row">
+                <div className="privacy-toggle-text">
+                  <div className="privacy-toggle-label">{t.proxyEnable}</div>
+                  <div className="privacy-toggle-desc">{t.proxyEnableDesc}</div>
+                </div>
+                <Toggle on={!!settings.proxyEnabled} onChange={v => updateSetting('proxyEnabled', v)} />
+              </div>
+              {settings.proxyEnabled && (
+                <div className="privacy-toggle-row">
+                  <div className="privacy-toggle-text" style={{ flex: 1, minWidth: 0 }}>
+                    <div className="privacy-toggle-label">{t.proxyUrlLabel}</div>
+                    <input
+                      type="text"
+                      inputMode="url"
+                      spellCheck={false}
+                      placeholder="socks5://127.0.0.1:9050"
+                      value={proxyUrl}
+                      onChange={e => setProxyUrl(e.target.value)}
+                      onBlur={() => updateSetting('proxyUrl', proxyUrl.trim())}
+                      style={{
+                        marginTop: 6, width: '100%', boxSizing: 'border-box',
+                        padding: '6px 8px', borderRadius: 6,
+                        border: '1px solid var(--border, #444)',
+                        background: 'var(--input-bg, rgba(127,127,127,0.1))',
+                        color: 'inherit', font: 'inherit',
+                      }}
+                    />
+                    <div className="privacy-toggle-desc" style={{ marginTop: 4 }}>{t.proxyUrlNote}</div>
                   </div>
                 </div>
               )}

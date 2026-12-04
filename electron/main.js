@@ -202,6 +202,51 @@ function applyTlsConfig() {
   try { applyTlsFloor(session.fromPartition('incognito')) } catch {}
 }
 
+// ─── Optional SOCKS/HTTP proxy (IP-level privacy) ───────────────────────────────
+// OFF by default. Routes all browsing traffic through a user-supplied proxy — e.g.
+// a local Tor daemon (socks5://127.0.0.1:9050) — so sites and the ISP see the
+// proxy's exit IP, not the user's. NOTHING is proxied unless the user both enables
+// the toggle AND supplies a valid proxy URL: getProxyRules() returns null otherwise
+// and the session is forced to a direct connection.
+const PROXY_SCHEMES = new Set(['socks5:', 'socks4:', 'http:', 'https:'])
+
+// Returns a normalized `scheme://host:port` rule string, or null when proxying
+// should not happen (disabled, empty, or malformed). The null case is load-bearing:
+// it's what guarantees "do not execute until enabled".
+function getProxyRules() {
+  const s = privacy.getSettings()
+  if (!s.proxyEnabled) return null
+  const raw = typeof s.proxyUrl === 'string' ? s.proxyUrl.trim() : ''
+  if (!raw) return null
+  try {
+    const u = new URL(raw)
+    if (!PROXY_SCHEMES.has(u.protocol) || !u.hostname || !u.port) return null
+    return `${u.protocol}//${u.hostname}:${u.port}`
+  } catch { return null }
+}
+
+async function applyProxy(sess) {
+  const rules = getProxyRules()
+  try {
+    if (rules) {
+      // '<local>' keeps loopback/intranet destinations off the proxy (they never
+      // leave the machine anyway, and routing them through e.g. Tor would just fail).
+      await sess.setProxy({ proxyRules: rules, proxyBypassRules: '<local>' })
+    } else {
+      // Disabled or invalid → explicit direct connection, clearing any prior proxy.
+      await sess.setProxy({ mode: 'direct' })
+    }
+  } catch (err) {
+    console.warn('[ServeSafe] setProxy failed:', err.message)
+  }
+}
+
+// Re-apply the proxy to every browsing session (used on live setting change).
+function applyProxyConfig() {
+  applyProxy(mainSession())
+  try { applyProxy(session.fromPartition('incognito')) } catch {}
+}
+
 // ─── Per-window state ─────────────────────────────────────────────────────────
 // Each BrowserWindow gets its own state object so multiple windows are fully
 // isolated: separate tab sets, BrowserViews, overlay flags, chrome heights, etc.
@@ -418,6 +463,10 @@ function setupSession(sess, { incognito = false } = {}) {
   // Enforce the minimum TLS version for this session (user-configurable; default
   // tls1.2). Downgraded TLS 1.0/1.1 handshakes are refused outright.
   applyTlsFloor(sess)
+
+  // Apply the optional proxy (no-op direct connection unless the user enabled it
+  // and supplied a valid proxy URL).
+  applyProxy(sess)
 
   // Permission request handler — resolves per-site override → global default, and
   // only prompts when the decision is still 'ask'. A combined media request is
@@ -1215,7 +1264,7 @@ ipcMain.handle('privacy-get', requireUnlocked(() => privacy.getSettings()))
 
 ipcMain.handle('privacy-save', requireUnlocked(async (_, patch) => {
   // Only persist known setting keys — reject arbitrary renderer-supplied keys
-  const ALLOWED_KEYS = ['doNotTrack', 'globalPrivacyControl', 'blockTrackers', 'blockAds', 'httpsOnly', 'blockThirdPartyCookies', 'blockJavaScript', 'blockDownloads', 'blockCryptoMining', 'antiFingerprinting', 'secureDns', 'blockBounceTracking']
+  const ALLOWED_KEYS = ['doNotTrack', 'globalPrivacyControl', 'blockTrackers', 'blockAds', 'httpsOnly', 'blockThirdPartyCookies', 'blockJavaScript', 'blockDownloads', 'blockCryptoMining', 'antiFingerprinting', 'secureDns', 'blockBounceTracking', 'proxyEnabled']
   const safePatch = {}
   for (const key of ALLOWED_KEYS) {
     if (key in patch && typeof patch[key] === 'boolean') safePatch[key] = patch[key]
@@ -1235,12 +1284,23 @@ ipcMain.handle('privacy-save', requireUnlocked(async (_, patch) => {
       (patch.customDohUrl === '' || /^https:\/\/[^\s]+$/i.test(patch.customDohUrl))) {
     safePatch.customDohUrl = patch.customDohUrl.trim()
   }
+  // Proxy URL: empty (clears it) or a bounded scheme://host:port string. The scheme
+  // and host:port shape are re-validated at apply time by getProxyRules(), so a value
+  // that slips past this still can't route traffic unless it's a real proxy URL.
+  if ('proxyUrl' in patch && typeof patch.proxyUrl === 'string' &&
+      patch.proxyUrl.length <= 200 &&
+      (patch.proxyUrl === '' || /^(socks5|socks4|https?):\/\/[^\s/]+:\d{1,5}$/i.test(patch.proxyUrl.trim()))) {
+    safePatch.proxyUrl = patch.proxyUrl.trim()
+  }
   const updated = privacy.saveSettings(safePatch)
   // Live-apply Secure DNS (DoH) — reconfigure the host resolver and flush its cache.
   // Re-run when the on/off switch, the provider, or the custom URL changes.
   if ('secureDns' in safePatch || 'dnsProvider' in safePatch || 'customDohUrl' in safePatch) applySecureDns()
   // Live-apply the TLS floor to all open sessions
   if ('minTlsVersion' in safePatch) applyTlsConfig()
+  // Live-apply the proxy when its toggle or URL changes (direct connection if the
+  // toggle is off or the URL is invalid — never routes without an explicit, valid URL)
+  if ('proxyEnabled' in safePatch || 'proxyUrl' in safePatch) applyProxyConfig()
   // Live-apply GPC / DNT DOM signals — re-register the content script and reload so
   // the new navigator.globalPrivacyControl / navigator.doNotTrack values take effect.
   // (The Sec-GPC / DNT request headers already follow the setting with no reload.)
