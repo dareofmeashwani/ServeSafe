@@ -90,6 +90,12 @@ app.commandLine.appendSwitch('disable-features', [
   'SegmentationPlatform',
   'PrivacySandboxAdsAPIs',
   'BrowsingTopics',
+  // WebGPU exposes GPU adapter identity (vendor / architecture / device /
+  // driver description) through navigator.gpu.requestAdapter(), a high-entropy
+  // fingerprint that bypasses the WebGL vendor/renderer spoof in the
+  // anti-fingerprint content script. Disable the whole subsystem so navigator.gpu
+  // is absent; the content script also deletes it as belt-and-suspenders.
+  'WebGPU',
 ].join(','))
 
 // Belt-and-suspenders: hard-disable metrics/crash collection via env vars that
@@ -99,14 +105,60 @@ process.env.GOOGLE_DEFAULT_CLIENT_ID = 'no'
 process.env.GOOGLE_DEFAULT_CLIENT_SECRET = 'no'
 
 // ─── Encrypted DNS (DNS-over-HTTPS) ─────────────────────────────────────────────
-// RFC 8484 DoH server templates. Cloudflare is primary, Google the fallback —
-// both are privacy-respecting public resolvers. In 'secure' mode Chromium sends
-// every lookup over HTTPS to these and does NOT fall back to plaintext system DNS,
-// so DNS queries can't be observed or tampered with on the local network.
-const DOH_SERVERS = [
-  'https://cloudflare-dns.com/dns-query',
-  'https://dns.google/dns-query',
-]
+// RFC 8484 DoH resolvers. Which one to trust is a user choice (Privacy panel): even
+// over HTTPS the resolver operator sees the full list of domains you visit, so the
+// network can't snoop but the chosen operator still can. The built-in presets are
+// public resolvers with published no-logging / privacy policies.
+//
+// IP-LITERAL templates on purpose. If these were hostnames (cloudflare-dns.com,
+// dns.google) Chromium would have to resolve the DoH server's OWN name once at
+// startup via the system resolver before encrypted DNS is available — the
+// "bootstrap leak": a single plaintext query handed to the OS and the LAN. Using
+// the resolvers' anycast IPs directly means NO lookup ever reaches the operating
+// system; the very first query already goes over HTTPS. Each provider's TLS
+// certificate carries its anycast IPs (v4 + v6) in the SANs, so certificate
+// validation still succeeds, and both families are listed so an IPv6-only network
+// still has a reachable encrypted resolver.
+const DOH_PROVIDERS = {
+  cloudflare: [
+    'https://1.1.1.1/dns-query',
+    'https://[2606:4700:4700::1111]/dns-query',
+  ],
+  quad9: [
+    'https://9.9.9.9/dns-query',
+    'https://[2620:fe::fe]/dns-query',
+  ],
+  google: [
+    'https://8.8.8.8/dns-query',
+    'https://[2001:4860:4860::8888]/dns-query',
+  ],
+}
+
+// Resolves the active DoH server list from the user's settings. A 'custom' provider
+// uses the user-supplied https:// template verbatim (note: a hostname-based custom
+// URL reintroduces a one-time bootstrap lookup — that's the user's call). Anything
+// invalid falls back to the Cloudflare preset so Secure DNS never silently breaks.
+function getDohServers() {
+  const s = privacy.getSettings()
+  if (s.dnsProvider === 'custom') {
+    const u = typeof s.customDohUrl === 'string' ? s.customDohUrl.trim() : ''
+    if (/^https:\/\/[^\s]+$/i.test(u)) return [u]
+    return DOH_PROVIDERS.cloudflare
+  }
+  return DOH_PROVIDERS[s.dnsProvider] || DOH_PROVIDERS.cloudflare
+}
+
+// ─── Ephemeral browsing session ────────────────────────────────────────────────
+// All browsing runs in an IN-MEMORY session partition. Because the partition name
+// has no 'persist:' prefix, Chromium keeps every scrap of network/session state —
+// cookies, HTTP cache, localStorage, IndexedDB, service workers, the host-resolver
+// cache — in RAM only. Nothing is ever written to disk, so no other process on the
+// machine can read it, and it all vanishes when the app exits. Deliberate user data
+// (history, bookmarks, settings) is unaffected: that lives in the separate AES-GCM
+// encrypted store (servesafe.json), not in the Chromium session. Incognito tabs use
+// their own equally-ephemeral 'incognito' partition.
+const MAIN_PARTITION = 'servesafe'
+function mainSession() { return session.fromPartition(MAIN_PARTITION) }
 
 // Applies the current Secure-DNS setting to Chromium's host resolver. Must be
 // called after the `ready` event. Safe to call again when the setting changes;
@@ -117,14 +169,37 @@ function applySecureDns() {
     app.configureHostResolver({
       enableBuiltInResolver: true,
       secureDnsMode: enabled ? 'secure' : 'off',
-      secureDnsServers: enabled ? DOH_SERVERS : [],
+      secureDnsServers: enabled ? getDohServers() : [],
       enableAdditionalDnsQueryTypes: true,
     })
   } catch (err) {
     console.warn('[ServeSafe] configureHostResolver failed:', err.message)
   }
-  try { session.defaultSession.clearHostResolverCache() } catch {}
+  try { mainSession().clearHostResolverCache() } catch {}
   try { session.fromPartition('incognito').clearHostResolverCache() } catch {}
+}
+
+// ─── TLS version floor ──────────────────────────────────────────────────────────
+// Refuse connections that negotiate a TLS version below the user's configured
+// minimum. 'tls1.2' is the default (TLS 1.0/1.1 are deprecated and broken); the
+// setting is user-configurable via the Privacy panel. setSSLConfig is per-session,
+// so it must be applied to every browsing session and re-applied when the setting
+// changes at runtime.
+function getMinTls() {
+  const v = privacy.getSettings().minTlsVersion
+  return privacy.TLS_VERSIONS.includes(v) ? v : 'tls1.2'
+}
+
+function applyTlsFloor(sess) {
+  try { sess.setSSLConfig({ minVersion: getMinTls() }) } catch (err) {
+    console.warn('[ServeSafe] setSSLConfig failed:', err.message)
+  }
+}
+
+// Re-apply the TLS floor to every browsing session (used on live setting change).
+function applyTlsConfig() {
+  applyTlsFloor(mainSession())
+  try { applyTlsFloor(session.fromPartition('incognito')) } catch {}
 }
 
 // ─── Per-window state ─────────────────────────────────────────────────────────
@@ -176,8 +251,6 @@ const pendingPermissions = new Map()
 let permCounter = 0
 function newPermId() { return `perm_${++permCounter}` }
 
-// Worker pool for request filtering (initialized in app.whenReady)
-
 // Debounced history write state
 let historyBatch = null
 let historyFlushTimer = null
@@ -208,6 +281,17 @@ function isSafeUrl(url) {
     const { protocol } = new URL(url)
     return protocol === 'http:' || protocol === 'https:'
   } catch { return false }
+}
+
+// Exact loopback test. Must NOT use a prefix like hostname.startsWith('127.') —
+// that also matches attacker-registered names such as "127.0.0.1.evil.com", which
+// would then be wrongly exempted from HTTPS-Only and served over plaintext http://.
+// 127.0.0.0/8 is entirely loopback, so any valid 127.x.x.x is accepted, but only
+// as the whole hostname (the anchored regex rejects extra labels).
+function isLoopbackHost(hostname) {
+  return hostname === 'localhost' ||
+         hostname === '::1' || hostname === '[::1]' ||
+         /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname)
 }
 
 // ── IPC lock guard ─────────────────────────────────────────────────────────────
@@ -331,6 +415,10 @@ function promptPermission(wc, origin, types, displayType, callback) {
 function setupSession(sess, { incognito = false } = {}) {
   const SAFE_PERMISSIONS = ['clipboard-sanitized-write', 'fullscreen']
 
+  // Enforce the minimum TLS version for this session (user-configurable; default
+  // tls1.2). Downgraded TLS 1.0/1.1 handshakes are refused outright.
+  applyTlsFloor(sess)
+
   // Permission request handler — resolves per-site override → global default, and
   // only prompts when the decision is still 'ask'. A combined media request is
   // split into camera/microphone and granted only if BOTH resolve to allow.
@@ -402,7 +490,7 @@ function setupSession(sess, { incognito = false } = {}) {
       if (blocklist.includes(hostname)) {
         cancel = true; reason = 'blocklist'
       } else if (settings.httpsOnly && details.url.startsWith('http://') &&
-                 hostname !== 'localhost' && !hostname.startsWith('127.')) {
+                 !isLoopbackHost(hostname)) {
         cancel = true; reason = 'https-only'
       } else if (settings.blockTrackers && filterEngine.matchTrackers(details)) {
         cancel = true; reason = 'tracker'
@@ -455,15 +543,16 @@ function setupSession(sess, { incognito = false } = {}) {
     if (settings.doNotTrack) headers['DNT'] = '1'
     if (settings.globalPrivacyControl) headers['Sec-GPC'] = '1'
 
-    // Strip all Client Hints — these expose OS, CPU arch, browser version to every server
-    for (const h of [
-      'Sec-CH-UA', 'Sec-CH-UA-Mobile', 'Sec-CH-UA-Platform',
-      'Sec-CH-UA-Arch', 'Sec-CH-UA-Bitness', 'Sec-CH-UA-Full-Version',
-      'Sec-CH-UA-Full-Version-List', 'Sec-CH-UA-Model', 'Sec-CH-UA-WoW64',
-      'Sec-CH-UA-Form-Factors',
-      'Sec-CH-Prefers-Color-Scheme', 'Sec-CH-Prefers-Reduced-Motion',
-      'Sec-CH-DPR', 'Sec-CH-Viewport-Width', 'Sec-CH-Width',
-    ]) delete headers[h]
+    // Strip ALL Client Hints (case-insensitive, by prefix). These expose the OS,
+    // OS version, CPU architecture, device model and the exact browser build to
+    // every server — which would re-leak the real identity and partly undo the
+    // per-site User-Agent rotation. Sweeping by the `sec-ch-` prefix catches every
+    // hint regardless of the casing Chromium uses (header names are not reliably
+    // title-cased here) and future hints we haven't enumerated — including
+    // Sec-CH-UA-Platform-Version, Sec-CH-UA-Full-Version-List, Sec-CH-UA-Arch, etc.
+    for (const name of Object.keys(headers)) {
+      if (name.toLowerCase().startsWith('sec-ch-')) delete headers[name]
+    }
 
     // Normalize Accept-Language — full locale (e.g. de-DE) is a fingerprint vector
     headers['Accept-Language'] = 'en-US,en;q=0.9'
@@ -568,6 +657,16 @@ function setupSession(sess, { incognito = false } = {}) {
       }
     }
 
+    // Strip Client-Hint negotiation headers so a server can't ask the browser to
+    // begin sending high-entropy hints (Accept-CH) or force them on the next
+    // navigation before the first response renders (Critical-CH). Together with the
+    // request-side sweep this keeps the client-hint reliability cache empty, so the
+    // hints never start flowing in the first place.
+    for (const name of Object.keys(headers)) {
+      const l = name.toLowerCase()
+      if (l === 'accept-ch' || l === 'critical-ch') delete headers[name]
+    }
+
     cb({ responseHeaders: headers })
   })
 
@@ -615,6 +714,11 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: true,
       webSecurity: true,
+      // Off by default in Chromium would still fetch Hunspell dictionaries from
+      // Google's CDN and run the checker over everything typed into the chrome's
+      // inputs (address bar, etc.). Disable it entirely — no background fetch, no
+      // keystroke processing.
+      spellcheck: false,
     },
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1a1a1a' : '#ffffff',
   })
@@ -707,7 +811,7 @@ function restoreAllActiveViews() {
 
 // ─── Tab helpers ───────────────────────────────────────────────────────────────
 function createBrowserView(ws, tabId, url = 'about:blank', { incognito = false, background = false } = {}) {
-  const viewSession = incognito ? session.fromPartition('incognito') : session.defaultSession
+  const viewSession = incognito ? session.fromPartition('incognito') : mainSession()
 
   const view = new BrowserView({
     webPreferences: {
@@ -719,6 +823,12 @@ function createBrowserView(ws, tabId, url = 'about:blank', { incognito = false, 
       allowRunningInsecureContent: false,
       experimentalFeatures: false,
       enableBlinkFeatures: '',
+      // Disable spellcheck: Chromium otherwise downloads Hunspell dictionaries
+      // from Google's CDN on first use and runs the checker over every word typed
+      // into any page form — a background phone-home plus keystroke processing we
+      // don't want. Pages lose red-squiggle spellcheck; the OS/input-method one
+      // (macOS, etc.) still works and never leaves the machine.
+      spellcheck: false,
       // Keep audio/video playing in detached (background) tabs — without this
       // Chromium throttles hidden views and media stops on tab switch.
       backgroundThrottling: false,
@@ -1110,9 +1220,27 @@ ipcMain.handle('privacy-save', requireUnlocked(async (_, patch) => {
   for (const key of ALLOWED_KEYS) {
     if (key in patch && typeof patch[key] === 'boolean') safePatch[key] = patch[key]
   }
+  // minTlsVersion is a string enum, not a boolean — validate against the allowed
+  // set and drop anything else so the renderer can't inject an arbitrary value.
+  if ('minTlsVersion' in patch && privacy.TLS_VERSIONS.includes(patch.minTlsVersion)) {
+    safePatch.minTlsVersion = patch.minTlsVersion
+  }
+  // DNS resolver choice: provider must be a known preset or 'custom'; a custom URL
+  // must be a bounded https:// string. Reject anything else.
+  if ('dnsProvider' in patch && privacy.DNS_PROVIDERS.includes(patch.dnsProvider)) {
+    safePatch.dnsProvider = patch.dnsProvider
+  }
+  if ('customDohUrl' in patch && typeof patch.customDohUrl === 'string' &&
+      patch.customDohUrl.length <= 300 &&
+      (patch.customDohUrl === '' || /^https:\/\/[^\s]+$/i.test(patch.customDohUrl))) {
+    safePatch.customDohUrl = patch.customDohUrl.trim()
+  }
   const updated = privacy.saveSettings(safePatch)
-  // Live-apply Secure DNS (DoH) — reconfigure the host resolver and flush its cache
-  if ('secureDns' in safePatch) applySecureDns()
+  // Live-apply Secure DNS (DoH) — reconfigure the host resolver and flush its cache.
+  // Re-run when the on/off switch, the provider, or the custom URL changes.
+  if ('secureDns' in safePatch || 'dnsProvider' in safePatch || 'customDohUrl' in safePatch) applySecureDns()
+  // Live-apply the TLS floor to all open sessions
+  if ('minTlsVersion' in safePatch) applyTlsConfig()
   // Live-apply GPC / DNT DOM signals — re-register the content script and reload so
   // the new navigator.globalPrivacyControl / navigator.doNotTrack values take effect.
   // (The Sec-GPC / DNT request headers already follow the setting with no reload.)
@@ -1167,9 +1295,14 @@ ipcMain.handle('privacy-save', requireUnlocked(async (_, patch) => {
 
 ipcMain.handle('clear-data', requireUnlocked(async (_, { history: clrHistory, cookies: clrCookies, cache: clrCache } = {}) => {
   if (clrHistory) store.set('history', [])
-  const sess = session.defaultSession
-  if (clrCookies) await sess.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb'] })
-  if (clrCache) await sess.clearCache()
+  // Clear both the main and incognito browsing sessions. Both are in-memory, so
+  // this just drops RAM state — nothing was ever on disk to begin with.
+  const sessions = [mainSession()]
+  try { sessions.push(session.fromPartition('incognito')) } catch {}
+  for (const sess of sessions) {
+    if (clrCookies) await sess.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb'] })
+    if (clrCache) await sess.clearCache()
+  }
 }))
 
 // ─── IPC: Security / Certificates ─────────────────────────────────────────────
@@ -1609,7 +1742,7 @@ async function nukeAllData() {
     'appcache', 'cookies', 'filesystem', 'indexdb',
     'localstorage', 'shadercache', 'websql', 'serviceworkers', 'cachestorage',
   ]
-  const sessionsToClear = [session.defaultSession]
+  const sessionsToClear = [mainSession()]
   try { sessionsToClear.push(session.fromPartition('incognito')) } catch {}
 
   for (const sess of sessionsToClear) {
@@ -1730,8 +1863,11 @@ app.whenReady().then(async () => {
     }
   }, 30_000)
 
-  // Set up default session once
-  setupSession(session.defaultSession)
+  // Set up the in-memory browsing session once. Mark it so createBrowserView
+  // doesn't try to re-run setup (mirrors the incognito guard).
+  const main = mainSession()
+  setupSession(main)
+  main._servesafeSetup = true
 
   // Route all DNS over HTTPS (DoH) per the Secure-DNS setting. Must run after
   // the ready event, which app.whenReady() guarantees.

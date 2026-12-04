@@ -2,6 +2,8 @@
 
 A privacy-first desktop browser built with Electron 44, React 19, and Vite 8. Every feature is designed around one principle: what you do stays on your machine.
 
+See [`SECURITY.md`](SECURITY.md) for the threat model, known residual risks, and supply-chain posture.
+
 ---
 
 ## Features

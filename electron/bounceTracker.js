@@ -77,8 +77,12 @@ function decloak(rawUrl) {
 
   const candidates = []
   for (const p of params) {
-    if (p === '__RAW_QUERY__') candidates.push(decodeURIComponent(u.search.slice(1)))
-    else {
+    if (p === '__RAW_QUERY__') {
+      // Malformed percent-escapes (e.g. a lone "%") make decodeURIComponent throw.
+      // Guard it — an uncaught URIError here propagates out of the onBeforeRequest
+      // listener (decloak runs before its try/catch) and stalls the navigation.
+      try { candidates.push(decodeURIComponent(u.search.slice(1))) } catch {}
+    } else {
       const val = u.searchParams.get(p)
       if (val) candidates.push(val)
     }

@@ -104,6 +104,14 @@ const en = {
   secureDnsDesc: 'Send every DNS query over HTTPS so your network can\'t see or tamper with the sites you visit',
   blockBounceTracking: 'Bounce Tracking Protection',
   blockBounceTrackingDesc: 'Skip tracker redirect hops and wipe their cookies so they can\'t follow you between sites',
+  connectionSecurity: 'Connection Security',
+  minTlsVersion: 'Minimum TLS version',
+  minTlsVersionDesc: 'Refuse any connection using an older, weaker TLS version. TLS 1.2 is the recommended floor; 1.0 and 1.1 are deprecated.',
+  dnsResolver: 'DNS resolver',
+  dnsResolverDesc: 'Which encrypted-DNS provider resolves the sites you visit. Your network can\'t see the queries, but the provider you pick can — choose one you trust, or point at your own.',
+  dnsCustom: 'Custom',
+  dnsCustomUrl: 'Custom DoH URL',
+  dnsCustomUrlNote: 'A hostname-based URL adds one plaintext startup lookup; an IP-based one (e.g. https://1.1.1.1/dns-query) avoids it.',
   cryptoMinersBlockedPage: (n) => `${n} cryptominer${n !== 1 ? 's' : ''} blocked on this page`,
   appLock: 'App Lock',
   enableAppLock: 'Enable App Lock',
@@ -1045,4 +1053,10 @@ const zh = {
   systemDefault: '系统默认',
 }
 
-export const locales = { en, ar, de, es, fr, hi, ja, ko, pt, zh }
+// English is the base for every locale: any key a translation hasn't defined yet
+// falls back to the English string instead of rendering `undefined`. Each locale's
+// own strings (including its `dir`) are spread last, so they win where present.
+export const locales = Object.fromEntries(
+  Object.entries({ en, ar, de, es, fr, hi, ja, ko, pt, zh })
+    .map(([code, strings]) => [code, { ...en, ...strings }])
+)

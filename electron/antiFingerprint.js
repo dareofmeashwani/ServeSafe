@@ -353,4 +353,50 @@
     }
   } catch (_) {}
 
+  // ── WebGPU removal ──────────────────────────────────────────────────────────────
+  // navigator.gpu.requestAdapter() → adapter.info exposes the GPU vendor,
+  // architecture, device and driver description — a high-entropy fingerprint that
+  // sidesteps the WebGL vendor/renderer spoof above. The main process disables the
+  // WebGPU feature at the Chromium level; here we also remove the entrypoint in case
+  // the flag is ineffective on some build, so navigator.gpu reads as undefined.
+  try {
+    if ('gpu' in navigator) {
+      Object.defineProperty(navigator, 'gpu', {
+        get: function () { return undefined; },
+        configurable: false, enumerable: true,
+      });
+    }
+  } catch (_) {}
+
+  // ── High-resolution timer mitigation ────────────────────────────────────────────
+  // Sub-millisecond timers let scripts build fingerprints from micro-benchmarks
+  // (CPU/GPU timing, cache-timing side channels). Coarsen performance.now() to a
+  // 0.1 ms grid with a small seeded, per-site offset so the clock is stable within
+  // a site/session but useless for high-resolution measurement — and identical on
+  // re-reads so timing-based tamper checks see nothing anomalous.
+  try {
+    if (window.Performance && Performance.prototype && Performance.prototype.now) {
+      var RES = 0.1; // milliseconds
+      var jitter = (rand(0x7175) - 0.5) * RES; // deterministic per site+session
+      var _origNow = Performance.prototype.now;
+      Performance.prototype.now = function () {
+        var real = _origNow.call(this);
+        return Math.floor(real / RES) * RES + jitter;
+      };
+    }
+  } catch (_) {}
+
+  // SharedArrayBuffer (when cross-origin isolated) is a nanosecond-resolution timer
+  // primitive via a counter thread — the classic way to defeat performance.now()
+  // coarsening. Remove it so that avenue is closed. Trade-off: WebAssembly threads
+  // won't work; acceptable under the anti-fingerprinting profile the user opted into.
+  try {
+    if ('SharedArrayBuffer' in window) {
+      Object.defineProperty(window, 'SharedArrayBuffer', {
+        get: function () { return undefined; },
+        configurable: false, enumerable: false,
+      });
+    }
+  } catch (_) {}
+
 })();

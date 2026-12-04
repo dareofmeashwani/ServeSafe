@@ -3,10 +3,14 @@
   "version": "1.0.0",
   "description": "A modern, secure desktop browser built with Electron",
   "main": "electron/main.js",
+  "engines": {
+    "node": ">=20.19"
+  },
   "scripts": {
     "dev": "concurrently \"vite\" \"wait-on http://localhost:5173 && electron .\"",
     "build": "vite build && electron-builder",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "audit": "npm audit --audit-level=high"
   },
   "dependencies": {
     "@ghostery/adblocker-electron": "^2.20.1",
@@ -26,9 +30,27 @@
     "appId": "com.servesafe.browser",
     "productName": "ServeSafe Browser",
     "icon": "build/icon",
+    "asar": true,
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "resetAdHocDarwinSignature": true
+    },
     "mac": {
       "category": "public.app-category.utilities",
-      "icon": "build/icon.icns"
+      "icon": "build/icon.icns",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "notarize": true,
+      "extendInfo": {
+        "NSCameraUsageDescription": "A site you visit is requesting camera access.",
+        "NSMicrophoneUsageDescription": "A site you visit is requesting microphone access."
+      }
     },
     "win": {
       "target": "nsis",

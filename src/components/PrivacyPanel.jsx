@@ -24,10 +24,11 @@ export function PrivacyPanel({ onClose, activeTabId, trackerCount, adCount, cryp
   const [section, setSection] = useState('settings')
   const [autoLockMinutes, setAutoLockMinutes] = useState(5)
   const [appLockEnabled, setAppLockEnabled] = useState(true)
+  const [customDoh, setCustomDoh] = useState('')
   const t = useT()
 
   useEffect(() => {
-    window.browser.getPrivacySettings().then(setSettings)
+    window.browser.getPrivacySettings().then(s => { setSettings(s); setCustomDoh(s.customDohUrl || '') })
     window.browser.getPermissions().then(setPermissions)
     window.browser.getPermissionDefaults?.().then(d => setPermDefaults(d || {}))
     window.browser.getAutoLockMinutes?.().then(m => setAutoLockMinutes(m ?? 5))
@@ -144,6 +145,67 @@ export function PrivacyPanel({ onClose, activeTabId, trackerCount, adCount, cryp
                   <Toggle on={settings[key]} onChange={v => updateSetting(key, v)} />
                 </div>
               ))}
+
+              {/* Connection security — minimum TLS version (user-configurable floor) */}
+              <div className="privacy-section-title">{t.connectionSecurity}</div>
+              <div className="privacy-toggle-row">
+                <div className="privacy-toggle-text">
+                  <div className="privacy-toggle-label">{t.minTlsVersion}</div>
+                  <div className="privacy-toggle-desc">{t.minTlsVersionDesc}</div>
+                </div>
+                <select
+                  className="autolock-select"
+                  value={settings.minTlsVersion || 'tls1.2'}
+                  onChange={e => updateSetting('minTlsVersion', e.target.value)}
+                >
+                  <option value="tls1">TLS 1.0</option>
+                  <option value="tls1.1">TLS 1.1</option>
+                  <option value="tls1.2">TLS 1.2</option>
+                  <option value="tls1.3">TLS 1.3</option>
+                </select>
+              </div>
+
+              {/* DNS resolver — who the browser trusts to resolve queries */}
+              <div className="privacy-toggle-row">
+                <div className="privacy-toggle-text">
+                  <div className="privacy-toggle-label">{t.dnsResolver}</div>
+                  <div className="privacy-toggle-desc">{t.dnsResolverDesc}</div>
+                </div>
+                <select
+                  className="autolock-select"
+                  value={settings.dnsProvider || 'cloudflare'}
+                  onChange={e => updateSetting('dnsProvider', e.target.value)}
+                >
+                  <option value="cloudflare">Cloudflare</option>
+                  <option value="quad9">Quad9</option>
+                  <option value="google">Google</option>
+                  <option value="custom">{t.dnsCustom}</option>
+                </select>
+              </div>
+              {settings.dnsProvider === 'custom' && (
+                <div className="privacy-toggle-row">
+                  <div className="privacy-toggle-text" style={{ flex: 1, minWidth: 0 }}>
+                    <div className="privacy-toggle-label">{t.dnsCustomUrl}</div>
+                    <input
+                      type="text"
+                      inputMode="url"
+                      spellCheck={false}
+                      placeholder="https://1.1.1.1/dns-query"
+                      value={customDoh}
+                      onChange={e => setCustomDoh(e.target.value)}
+                      onBlur={() => updateSetting('customDohUrl', customDoh.trim())}
+                      style={{
+                        marginTop: 6, width: '100%', boxSizing: 'border-box',
+                        padding: '6px 8px', borderRadius: 6,
+                        border: '1px solid var(--border, #444)',
+                        background: 'var(--input-bg, rgba(127,127,127,0.1))',
+                        color: 'inherit', font: 'inherit',
+                      }}
+                    />
+                    <div className="privacy-toggle-desc" style={{ marginTop: 4 }}>{t.dnsCustomUrlNote}</div>
+                  </div>
+                </div>
+              )}
 
               {/* App lock */}
               <div className="privacy-section-title">{t.appLock}</div>

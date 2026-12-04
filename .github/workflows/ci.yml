@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Install, audit & build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # Reproducible install from the committed lockfile. Fails if package.json and
+      # package-lock.json have drifted — no silent dependency changes slip into CI.
+      - name: Install (npm ci)
+        run: npm ci
+
+      # Surface vulnerable dependencies. Fails the build on high/critical advisories;
+      # lower-severity findings are reported without blocking.
+      - name: Audit dependencies
+        run: npm audit --audit-level=high
+
+      # Verify the renderer still compiles. (Packaging via electron-builder needs
+      # signing secrets and is done in the release pipeline, not here.)
+      - name: Build renderer
+        run: npx vite build
