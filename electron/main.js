@@ -12,6 +12,7 @@ const {
   systemPreferences,
 } = require('electron')
 const path = require('path')
+const { randomBytes, scryptSync, timingSafeEqual } = require('crypto')
 const storeKey = require('./storeKey')
 const security = require('./security')
 const privacy = require('./privacy')
@@ -1818,44 +1819,117 @@ async function nukeAllData() {
 // Tracks failed attempts persistently; wipes all data after 3 failures.
 const MAX_AUTH_ATTEMPTS = 3
 
-ipcMain.handle('app-auth', async (_, { reason } = {}) => {
-  if (process.platform !== 'darwin') {
-    store.delete('failedAuthAttempts')
-    isAppLocked = false
-    resetActivity()
-    restoreAllActiveViews()
-    return { success: true, attemptsLeft: MAX_AUTH_ATTEMPTS }
+// ── Passphrase auth (cross-platform) ────────────────────────────────────────────
+// Touch ID (promptTouchID) is macOS-only, so on Windows/Linux — and on a Mac with
+// no enrolled Touch ID — the lock is gated by a passphrase. It's verified against a
+// salted scrypt hash kept (inside the already-encrypted store) under 'lockPass'. The
+// passphrase gates the UI exactly as Touch ID does; it is not mixed into the store
+// encryption key (that stays OS-keychain-bound), matching Touch ID's role today.
+const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 32 }
+const MIN_PASSPHRASE_LEN = 6
+
+function touchIDAvailable() {
+  if (process.platform !== 'darwin') return false
+  try { return systemPreferences.canPromptTouchID() } catch { return false }
+}
+
+function authMethod() { return touchIDAvailable() ? 'touchid' : 'passphrase' }
+
+function hasPassphrase() {
+  const p = store.get('lockPass', null)
+  return !!(p && p.salt && p.hash)
+}
+
+function setPassphrase(pass) {
+  if (typeof pass !== 'string' || pass.length < MIN_PASSPHRASE_LEN || pass.length > 256) return false
+  const salt = randomBytes(16)
+  const hash = scryptSync(pass, salt, SCRYPT.keylen, { N: SCRYPT.N, r: SCRYPT.r, p: SCRYPT.p })
+  store.set('lockPass', { salt: salt.toString('hex'), hash: hash.toString('hex') })
+  return true
+}
+
+function checkPassphrase(pass) {
+  if (typeof pass !== 'string' || pass.length === 0) return false
+  const rec = store.get('lockPass', null)
+  if (!rec || !rec.salt || !rec.hash) return false
+  try {
+    const computed = scryptSync(pass, Buffer.from(rec.salt, 'hex'), SCRYPT.keylen, { N: SCRYPT.N, r: SCRYPT.r, p: SCRYPT.p })
+    const stored = Buffer.from(rec.hash, 'hex')
+    return computed.length === stored.length && timingSafeEqual(computed, stored)
+  } catch { return false }
+}
+
+function attemptsLeft() {
+  return Math.max(0, MAX_AUTH_ATTEMPTS - store.get('failedAuthAttempts', 0))
+}
+
+// Shared success/failure bookkeeping used by BOTH Touch ID and passphrase paths, so
+// the 3-strike wipe behaves identically regardless of auth method.
+function onAuthSuccess() {
+  store.delete('failedAuthAttempts')
+  isAppLocked = false
+  resetActivity()
+  restoreAllActiveViews()
+  return { success: true, attemptsLeft: MAX_AUTH_ATTEMPTS }
+}
+
+async function onAuthFailure() {
+  const failed = store.get('failedAuthAttempts', 0) + 1
+  const left = MAX_AUTH_ATTEMPTS - failed
+  if (left <= 0) {
+    await nukeAllData()
+    setTimeout(() => app.quit(), 5000)  // fallback if renderer doesn't call app-quit
+    return { success: false, wiped: true, attemptsLeft: 0 }
   }
+  store.set('failedAuthAttempts', failed)
+  return { success: false, attemptsLeft: left }
+}
 
-  let failed = store.get('failedAuthAttempts', 0)
-
+// Touch ID on macOS (when available). On every other platform this reports that the
+// renderer must use the passphrase flow instead — it NEVER auto-unlocks.
+ipcMain.handle('app-auth', async () => {
+  if (!touchIDAvailable()) {
+    return { success: false, needsPassphrase: true, passphraseSet: hasPassphrase(), attemptsLeft: attemptsLeft() }
+  }
   try {
     await systemPreferences.promptTouchID('unlock ServeSafe Browser')
-    store.delete('failedAuthAttempts')
-    isAppLocked = false
-    resetActivity()
-    restoreAllActiveViews()
-    return { success: true, attemptsLeft: MAX_AUTH_ATTEMPTS }
-  } catch (err) {
-    failed += 1
-    const attemptsLeft = MAX_AUTH_ATTEMPTS - failed
-
-    if (attemptsLeft <= 0) {
-      await nukeAllData()
-      // Force quit after 5 s as a fallback if renderer doesn't call app-quit
-      setTimeout(() => app.quit(), 5000)
-      return { success: false, wiped: true, attemptsLeft: 0 }
-    }
-
-    store.set('failedAuthAttempts', failed)
-    return { success: false, attemptsLeft, error: err.message }
+    return onAuthSuccess()
+  } catch {
+    return onAuthFailure()
   }
 })
 
+// Verify an entered passphrase (Windows/Linux, or macOS fallback).
+ipcMain.handle('app-auth-passphrase', async (_, { passphrase } = {}) => {
+  if (!hasPassphrase()) return { success: false, needsSetup: true }
+  if (checkPassphrase(passphrase)) return onAuthSuccess()
+  return onAuthFailure()
+})
+
+// Create (first run) or change (while unlocked) the passphrase. A locked client with
+// a passphrase ALREADY set cannot overwrite it — that would be a lock bypass. On a
+// fresh install (none set yet) creating one also unlocks, bootstrapping the lock.
+ipcMain.handle('app-set-passphrase', (_, { passphrase } = {}) => {
+  // While locked, bootstrapping a passphrase is allowed ONLY on platforms whose lock
+  // method is actually the passphrase, and only when none exists yet. On a Touch ID
+  // Mac a locked client must not set a passphrase to unlock — that bypasses Touch ID.
+  if (isAppLocked && (authMethod() !== 'passphrase' || hasPassphrase())) {
+    return { success: false, error: 'locked' }
+  }
+  if (typeof passphrase !== 'string' || passphrase.length < MIN_PASSPHRASE_LEN) {
+    return { success: false, error: 'too-short', minLength: MIN_PASSPHRASE_LEN }
+  }
+  if (!setPassphrase(passphrase)) return { success: false, error: 'invalid' }
+  if (isAppLocked) return onAuthSuccess()   // first-run create-and-unlock (passphrase platforms)
+  return { success: true }
+})
+
 ipcMain.handle('app-auth-state', () => ({
-  attemptsLeft: Math.max(0, MAX_AUTH_ATTEMPTS - store.get('failedAuthAttempts', 0)),
+  attemptsLeft: attemptsLeft(),
   appLockEnabled: store.get('appLockEnabled', true),
   isLocked: isAppLocked,
+  authMethod: authMethod(),       // 'touchid' (macOS w/ Touch ID) or 'passphrase'
+  passphraseSet: hasPassphrase(),
 }))
 
 ipcMain.handle('app-lock-enabled-get', () => store.get('appLockEnabled', true))

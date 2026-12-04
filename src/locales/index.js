@@ -61,6 +61,15 @@ const en = {
   unlock: 'Unlock', authenticating: 'Authenticating…', exit: 'Exit',
   authFailed: 'Authentication failed.',
   authUnavailable: 'Authentication is unavailable on this device.',
+  // Passphrase lock (Windows/Linux, or macOS without Touch ID)
+  createPassphrase: 'Create a passphrase',
+  createPassphraseDesc: 'Set a passphrase to lock ServeSafe on this device. You\'ll need it to unlock the browser.',
+  enterPassphrase: 'Enter your passphrase to unlock',
+  passphrase: 'Passphrase',
+  confirmPassphrase: 'Confirm passphrase',
+  passphraseTooShort: 'Passphrase must be at least 6 characters.',
+  passphraseMismatch: 'Passphrases do not match.',
+  setPassphraseUnlock: 'Set passphrase & unlock',
   // Cert warning
   connectionNotPrivate: 'Your connection is not private',
   attackerSteal: (host) => `Attackers might be trying to steal your information from ${host}.`,

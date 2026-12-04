@@ -89,6 +89,8 @@ contextBridge.exposeInMainWorld('browser', {
 
   // ── App lock ──────────────────────────────────────────────────────────────────
   authenticateSystem: (reason) => ipcRenderer.invoke('app-auth', { reason }),
+  authenticatePassphrase: (passphrase) => ipcRenderer.invoke('app-auth-passphrase', { passphrase }),
+  setPassphrase: (passphrase) => ipcRenderer.invoke('app-set-passphrase', { passphrase }),
   getAuthState: () => ipcRenderer.invoke('app-auth-state'),
   quitApp: () => ipcRenderer.invoke('app-quit'),
   // Fire-and-forget ping so the main-process idle timer knows the user is active

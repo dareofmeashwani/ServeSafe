@@ -4,7 +4,7 @@ A privacy-first desktop browser built with Electron, React, and Vite. Everything
 
 ## Features
 
-- **App lock** — system authentication (Touch ID / password) on launch and after idle, with a 3-strike data wipe.
+- **App lock** — authentication on launch and after idle (Touch ID on macOS, passphrase on Windows/Linux), with a 3-strike data wipe.
 - **Encrypted local storage** — history, bookmarks, and settings in a single AES-256-GCM file; the key lives in the OS keychain and is bound to this app.
 - **Nothing on disk while browsing** — cookies, cache, and site storage are held in memory only and cleared on exit.
 - **Encrypted DNS (DoH)** — queries go over HTTPS to a resolver you choose (Cloudflare / Quad9 / Google / custom), never to the local network.
@@ -15,15 +15,13 @@ A privacy-first desktop browser built with Electron, React, and Vite. Everything
 
 ## Getting started
 
-Requires **Node.js 20.19+**. On macOS, the app lock uses Touch ID (macOS 10.15+).
+Requires **Node.js 20.19+**. The app lock uses Touch ID on macOS (10.15+) and a passphrase on Windows and Linux (and on Macs without Touch ID).
 
 ```bash
 npm install
 npm run dev      # Vite dev server + Electron
 npm run build    # production build via electron-builder
 ```
-
-> In development (unsigned build), the app lock bypasses authentication on non-macOS platforms. On macOS it is fully active.
 
 ## Configuration
 
