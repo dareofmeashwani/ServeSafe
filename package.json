@@ -26,6 +26,19 @@
     "vite": "^8.0.0",
     "wait-on": "^9.0.0"
   },
+  "comment:overrides": "Build-tooling (electron-builder) transitive advisories with no stable forward fix on 26.x. These pin the vulnerable leaves — tar (symlink-escape/DoS) and minimatch 9.x/10.x (ReDoS) — to patched releases. @electron/asar's minimatch@3 is left untouched (not vulnerable, and asar needs v3).",
+  "overrides": {
+    "tar": "^8.1.2",
+    "@electron/universal": {
+      "minimatch": "^11.0.10"
+    },
+    "app-builder-lib": {
+      "minimatch": "^11.0.10",
+      "@electron/asar": {
+        "minimatch": "3.1.5"
+      }
+    }
+  },
   "build": {
     "appId": "com.servesafe.browser",
     "productName": "ServeSafe Browser",
