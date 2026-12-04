@@ -65,6 +65,9 @@
         "NSMicrophoneUsageDescription": "A site you visit is requesting microphone access."
       }
     },
+    "publish": {
+      "provider": "github"
+    },
     "win": {
       "target": "nsis",
       "icon": "build/icon.ico"

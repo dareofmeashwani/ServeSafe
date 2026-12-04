@@ -1,0 +1,65 @@
+name: Release
+
+# Build and publish signed (where secrets are configured) installers for all three
+# desktop platforms to a GitHub Release.
+#
+# Trigger: push a tag that matches the package.json version, e.g.
+#   npm version 1.2.3   # bumps package.json + creates the v1.2.3 tag
+#   git push --follow-tags
+# electron-builder names the release after the package.json version, so the tag and
+# that version must match. You can also run it manually from the Actions tab.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write   # create the GitHub Release and upload installers to it
+
+jobs:
+  release:
+    strategy:
+      fail-fast: false      # one platform failing must not cancel the others
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install (npm ci)
+        run: npm ci
+
+      - name: Build renderer
+        run: npx vite build
+
+      - name: Package & publish installers
+        # Builds the current runner's target (dmg/zip on macOS, nsis on Windows,
+        # AppImage on Linux) and uploads it to the GitHub Release for this tag.
+        run: npx electron-builder --publish always
+        env:
+          # Token for creating the release / uploading assets (provided automatically).
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+          # ── macOS signing + notarization (optional) ──
+          # Set these repo secrets to ship a signed, notarized build. If MAC_CSC_LINK
+          # is absent, code-signing auto-discovery is turned off below, so the macOS
+          # build is produced ad-hoc-signed and UNNOTARIZED (Gatekeeper will warn
+          # users). notarize:true in package.json is skipped automatically when the
+          # app isn't Developer-ID signed.
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # 'true' only when a macOS cert secret is present, else 'false' (unsigned).
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.MAC_CSC_LINK != '' }}
+
+          # ── Windows signing (optional) ──
+          # Set these to produce an Authenticode-signed installer; otherwise unsigned.
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
