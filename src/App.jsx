@@ -249,14 +249,18 @@ function BrowserApp() {
         const tab = {
           id: tabId, url: url || '', title, favicon: null,
           loading: !!url, canGoBack: false, canGoForward: false, incognito: !!incognito,
+          openerTabId: openerTabId || null,
         }
-        // Insert immediately to the right of the opener tab, pushing the rest
-        // right. Fall back to appending if the opener isn't found.
+        // Insert after the opener, then after any tabs already opened by the same
+        // opener so repeated link-opens go n+1, n+2, n+3 instead of reversed.
+        // Fall back to appending when the opener isn't in the list.
         setTabs(prev => {
           const at = prev.findIndex(t => t.id === openerTabId)
           if (at === -1) return [...prev, tab]
           const next = [...prev]
-          next.splice(at + 1, 0, tab)
+          let insertAt = at + 1
+          while (insertAt < next.length && next[insertAt].openerTabId === openerTabId) insertAt++
+          next.splice(insertAt, 0, tab)
           return next
         })
         if (switchTo) setActiveId(tabId)
@@ -343,8 +347,8 @@ function BrowserApp() {
     setTabs(prev => {
       const next = prev.filter(t => t.id !== id)
       if (id === activeId && next.length > 0) {
-        const idx = Math.max(0, prev.findIndex(t => t.id === id) - 1)
-        const fallback = next[Math.min(idx, next.length - 1)]
+        const idx = prev.findIndex(t => t.id === id)
+        const fallback = next[idx] ?? next[idx - 1]
         api.switchTab(fallback.id)
         setActiveId(fallback.id)
       } else if (next.length === 0) {
