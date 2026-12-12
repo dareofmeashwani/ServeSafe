@@ -340,6 +340,26 @@ function isLoopbackHost(hostname) {
          /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname)
 }
 
+// Returns true for RFC-1918 private ranges, loopback, link-local, and ULA IPv6.
+// Used to gate the allowPrivateNetwork setting — blocked by default so a
+// malicious page cannot probe internal services.
+function isPrivateHost(hostname) {
+  if (isLoopbackHost(hostname)) return true
+  // Strip brackets from IPv6 literals (e.g. [fc00::1] → fc00::1)
+  const h = hostname.startsWith('[') && hostname.endsWith(']')
+    ? hostname.slice(1, -1) : hostname
+  // RFC-1918 IPv4 private ranges
+  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)) return true
+  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(h)) return true
+  const m172 = h.match(/^172\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/)
+  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true
+  // Link-local IPv4
+  if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(h)) return true
+  // ULA / link-local IPv6 (fc00::/7 and fe80::/10)
+  if (/^fe[89ab][0-9a-f]:/i.test(h) || /^f[cd][0-9a-f]{2}:/i.test(h)) return true
+  return false
+}
+
 // ── IPC lock guard ─────────────────────────────────────────────────────────────
 // Wraps sensitive IPC handlers so they throw while the app is locked.
 // Prevents a compromised renderer from accessing user data before authentication.
@@ -539,6 +559,8 @@ function setupSession(sess, { incognito = false } = {}) {
 
       if (blocklist.includes(hostname)) {
         cancel = true; reason = 'blocklist'
+      } else if (!settings.allowPrivateNetwork && isPrivateHost(hostname)) {
+        cancel = true; reason = 'private-network'
       } else if (settings.httpsOnly && details.url.startsWith('http://') &&
                  !isLoopbackHost(hostname)) {
         cancel = true; reason = 'https-only'
@@ -1081,6 +1103,9 @@ function sanitizeURL(input) {
   const trimmed = input.trim()
   if (/^https?:\/\//i.test(trimmed)) return trimmed
   if (/^localhost(:\d+)?(\/.*)?$/.test(trimmed)) return `http://${trimmed}`
+  // Bare IP address (v4 or v6 literal) — prepend http://
+  if (/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(:\d+)?(\/.*)?$/.test(trimmed)) return `http://${trimmed}`
+  if (/^\[?[0-9a-f:]+\]?(:\d+)?(\/.*)?$/i.test(trimmed) && trimmed.includes(':')) return `http://${trimmed}`
   if (/^[\w-]+(\.[a-z]{2,})(\/.*)?$/i.test(trimmed)) return `https://${trimmed}`
   return `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`
 }
@@ -1265,7 +1290,7 @@ ipcMain.handle('privacy-get', requireUnlocked(() => privacy.getSettings()))
 
 ipcMain.handle('privacy-save', requireUnlocked(async (_, patch) => {
   // Only persist known setting keys — reject arbitrary renderer-supplied keys
-  const ALLOWED_KEYS = ['doNotTrack', 'globalPrivacyControl', 'blockTrackers', 'blockAds', 'httpsOnly', 'blockThirdPartyCookies', 'blockJavaScript', 'blockDownloads', 'blockCryptoMining', 'antiFingerprinting', 'secureDns', 'blockBounceTracking', 'proxyEnabled']
+  const ALLOWED_KEYS = ['doNotTrack', 'globalPrivacyControl', 'blockTrackers', 'blockAds', 'httpsOnly', 'blockThirdPartyCookies', 'blockJavaScript', 'blockDownloads', 'blockCryptoMining', 'antiFingerprinting', 'secureDns', 'blockBounceTracking', 'proxyEnabled', 'allowPrivateNetwork']
   const safePatch = {}
   for (const key of ALLOWED_KEYS) {
     if (key in patch && typeof patch[key] === 'boolean') safePatch[key] = patch[key]

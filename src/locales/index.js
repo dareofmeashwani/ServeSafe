@@ -125,6 +125,8 @@ const en = {
   proxyEnableDesc: 'Route all browsing through a proxy so sites and your ISP see the proxy\'s IP, not yours. Off by default; nothing is proxied until you enable this and enter a valid proxy URL.',
   proxyUrlLabel: 'Proxy URL',
   proxyUrlNote: 'Format: scheme://host:port — e.g. socks5://127.0.0.1:9050 for a local Tor daemon, or http://127.0.0.1:8080.',
+  allowPrivateNetwork: 'Allow Private Network Access',
+  allowPrivateNetworkDesc: 'Allow pages to connect to localhost and private IP ranges (10.x, 172.16–31.x, 192.168.x). Off by default to block malicious pages from probing internal services.',
   cryptoMinersBlockedPage: (n) => `${n} cryptominer${n !== 1 ? 's' : ''} blocked on this page`,
   appLock: 'App Lock',
   enableAppLock: 'Enable App Lock',

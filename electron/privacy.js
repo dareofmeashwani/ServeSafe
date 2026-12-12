@@ -33,6 +33,7 @@ const DEFAULT_SETTINGS = {
   customDohUrl: '',
   proxyEnabled: false,
   proxyUrl: '',
+  allowPrivateNetwork: false,
 }
 
 function getSettings() {

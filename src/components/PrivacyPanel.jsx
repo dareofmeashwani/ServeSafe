@@ -86,6 +86,7 @@ export function PrivacyPanel({ onClose, activeTabId, trackerCount, adCount, cryp
     { key: 'globalPrivacyControl',   label: t.globalPrivacyControl,   desc: t.globalPrivacyControlDesc },
     { key: 'httpsOnly',              label: t.httpsOnly,              desc: t.httpsOnlyDesc },
     { key: 'blockThirdPartyCookies', label: t.blockThirdPartyCookies, desc: t.blockThirdPartyCookiesDesc },
+    { key: 'allowPrivateNetwork',    label: t.allowPrivateNetwork,    desc: t.allowPrivateNetworkDesc },
   ]
 
   // Managed permission types (must match PERMISSION_TYPES in electron/main.js) and
