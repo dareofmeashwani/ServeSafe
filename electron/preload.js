@@ -10,7 +10,7 @@ const ALLOWED_EVENTS = [
   'cert-error', 'permission-request',
   'https-only-blocked', 'tracker-blocked', 'ad-blocked', 'cryptomining-blocked',
   // Downloads
-  'download-started', 'download-updated', 'download-done',
+  'download-prompt', 'download-started', 'download-updated', 'download-done',
   // App lock
   'lock-app',
 ]

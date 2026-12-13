@@ -234,7 +234,7 @@ function BrowserApp() {
       api.on('https-only-blocked', ({ url }) => setHttpsBlockedUrl(url)),
 
       // Downloads — non-urgent, deferred
-      api.on('download-prompt', (prompt) => setDownloadPrompt(prompt)),
+      api.on('download-prompt', (prompt) => { api.overlayOpen?.(); setDownloadPrompt(prompt) }),
       api.on('download-started', (dl) => startTransition(() => setDownloads(prev => [...prev, dl]))),
       api.on('download-updated', ({ id, state, received, total }) =>
         startTransition(() => setDownloads(prev => prev.map(d => d.id === id ? { ...d, state, received, total } : d)))
@@ -522,7 +522,7 @@ function BrowserApp() {
       )}
 
       {/* Download confirmation dialog */}
-      <DownloadPromptDialog prompt={downloadPrompt} onDone={() => setDownloadPrompt(null)} />
+      <DownloadPromptDialog prompt={downloadPrompt} onDone={() => { setDownloadPrompt(null); api.overlayClose?.() }} />
 
       {/* Download bar */}
       <DownloadBar

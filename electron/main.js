@@ -35,6 +35,14 @@ if (process.platform === 'darwin' && !app.isPackaged) {
 // Prevent WebRTC from leaking the local LAN IP — only the public interface is used
 app.commandLine.appendSwitch('webrtc-ip-handling-policy', 'default_public_interface_only')
 
+// Use Chromium's "basic" password/cookie store instead of the OS keychain.
+// Without this, Chromium's OSCrypt accesses the macOS "Safe Storage" Keychain
+// (and Secret Service on Linux) to derive a cookie-encryption key, which pops a
+// keychain-access prompt on launch. Our browsing session is already in-memory
+// only (non-persistent partition), so there is no on-disk cookie store that
+// needs OS-backed encryption — the keychain access is pure overhead here.
+app.commandLine.appendSwitch('password-store', 'basic')
+
 // Enforce per-first-party-site isolation of client-side state. These Chromium
 // features partition a third party's storage, cookies, HTTP cache and network
 // state by the TOP-LEVEL site, so a tracker embedded on siteA.com and siteB.com
@@ -744,24 +752,54 @@ function setupSession(sess, { incognito = false } = {}) {
   })
 
   // Download tracking — broadcast to all open windows
+  // confirmedSavePaths: url -> filePath set by the prompt-response handler.
+  // When will-download fires a second time for a user-confirmed download, we
+  // recognise it here and auto-save to the chosen path instead of re-prompting.
+  if (!sess._confirmedSavePaths) sess._confirmedSavePaths = new Map()
+
   sess.on('will-download', (event, item) => {
     if (privacy.getSettings().blockDownloads) {
       item.cancel()
       return
     }
 
+    const url = item.getURL()
+
+    // Second firing — user already confirmed and chose a save path.
+    if (sess._confirmedSavePaths.has(url)) {
+      const savePath = sess._confirmedSavePaths.get(url)
+      sess._confirmedSavePaths.delete(url)
+      item.setSavePath(savePath)
+
+      const dlId = `dl_${Date.now()}_${Math.random().toString(36).slice(2)}`
+      const filename = item.getFilename()
+      const dl = { id: dlId, filename, url, state: 'progressing', received: 0, total: item.getTotalBytes(), savePath: '' }
+      downloads.push(dl)
+      for (const ws of windowStates.values()) sendToWindow(ws, 'download-started', { ...dl })
+
+      item.on('updated', (_, state) => {
+        dl.state = state
+        dl.received = item.getReceivedBytes()
+        dl.total = item.getTotalBytes()
+        for (const ws of windowStates.values()) sendToWindow(ws, 'download-updated', { id: dlId, state, received: dl.received, total: dl.total })
+      })
+      item.once('done', (_, state) => {
+        dl.state = state
+        dl.savePath = item.getSavePath()
+        for (const ws of windowStates.values()) sendToWindow(ws, 'download-done', { id: dlId, state, savePath: dl.savePath, filename })
+      })
+      return
+    }
+
+    // First firing — cancel immediately and ask the user what to do.
     const dlId = `dl_${Date.now()}_${Math.random().toString(36).slice(2)}`
+    const filename = item.getFilename()
+    item.cancel()
 
-    // Set a placeholder save path so Electron doesn't show its native save dialog,
-    // then pause so no bytes are written until the user confirms.
-    const tempPath = path.join(app.getPath('temp'), `ss_pending_${dlId}`)
-    item.setSavePath(tempPath)
-    item.pause()
-
-    pendingDownloads.set(dlId, { item, tempPath })
+    pendingDownloads.set(dlId, { url, filename, sess })
 
     for (const ws of windowStates.values()) {
-      sendToWindow(ws, 'download-prompt', { id: dlId, url: item.getURL(), filename: item.getFilename() })
+      sendToWindow(ws, 'download-prompt', { id: dlId, url, filename })
     }
   })
 }
@@ -1484,58 +1522,28 @@ ipcMain.handle('download-prompt-response', requireUnlocked(async (event, { id, a
   if (!pending) return
   pendingDownloads.delete(id)
 
-  const { item, tempPath } = pending
-  const cleanupTemp = () => { try { require('fs').unlinkSync(tempPath) } catch {} }
+  const { url, filename, sess } = pending
 
   if (action === 'copy') {
-    clipboard.writeText(item.getURL())
-    item.cancel()
-    cleanupTemp()
+    clipboard.writeText(url)
     return
   }
 
-  if (action === 'cancel') {
-    item.cancel()
-    cleanupTemp()
-    return
-  }
+  if (action === 'cancel') return
 
-  // action === 'save' — ask for save location then resume
+  // action === 'save' — ask for save location, then re-trigger the download so
+  // will-download fires again; the second firing sees confirmedSavePaths and
+  // auto-saves to the chosen path without re-prompting.
   const win = BrowserWindow.fromWebContents(event.sender) || BrowserWindow.getFocusedWindow()
   const { canceled, filePath } = await dialog.showSaveDialog(win, {
-    defaultPath: item.getFilename(),
+    defaultPath: filename,
     title: 'Save file',
   })
 
-  if (canceled || !filePath) {
-    item.cancel()
-    cleanupTemp()
-    return
-  }
+  if (canceled || !filePath) return
 
-  // Override the placeholder path with the user's chosen path, then resume.
-  item.setSavePath(filePath)
-
-  const dlId = id
-  const filename = item.getFilename()
-  const dl = { id: dlId, filename, url: item.getURL(), state: 'progressing', received: 0, total: item.getTotalBytes(), savePath: '' }
-  downloads.push(dl)
-  for (const ws of windowStates.values()) sendToWindow(ws, 'download-started', { ...dl })
-
-  item.on('updated', (_, state) => {
-    dl.state = state
-    dl.received = item.getReceivedBytes()
-    dl.total = item.getTotalBytes()
-    for (const ws of windowStates.values()) sendToWindow(ws, 'download-updated', { id: dlId, state, received: dl.received, total: dl.total })
-  })
-
-  item.once('done', (_, state) => {
-    dl.state = state
-    dl.savePath = item.getSavePath()
-    for (const ws of windowStates.values()) sendToWindow(ws, 'download-done', { id: dlId, state, savePath: dl.savePath, filename })
-  })
-
-  item.resume()
+  sess._confirmedSavePaths.set(url, filePath)
+  sess.downloadURL(url)
 }))
 
 // ─── IPC: Tracker stats ────────────────────────────────────────────────────────

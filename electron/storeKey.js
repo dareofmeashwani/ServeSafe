@@ -63,10 +63,6 @@ function fallbackKeyPath() { return path.join(app.getPath('userData'), '.sskeyf'
 // ─── Key loading / creation ────────────────────────────────────────────────────
 
 function loadOrCreateKey() {
-  // Try a one-time migration from the old safeStorage-backed key so users who
-  // already ran the app don't lose their stored data after this change.
-  migrateFromSafeStorage()
-
   const kf = fallbackKeyPath()
   let raw
 
@@ -78,6 +74,9 @@ function loadOrCreateKey() {
       raw = writeFallbackKey(kf)
     }
   } else {
+    // Delete legacy keychain-backed key file if present so the OS keychain entry
+    // becomes unreferenced — no safeStorage call needed, just remove the file.
+    try { fs.unlinkSync(osKeyPath()) } catch {}
     raw = writeFallbackKey(kf)
   }
 
@@ -94,34 +93,6 @@ function writeFallbackKey(kf) {
   ensureDir(kf)
   fs.writeFileSync(kf, raw, { mode: 0o600 })
   return raw
-}
-
-// If a legacy .sskey (safeStorage-encrypted) exists and safeStorage is available,
-// extract the raw key material and write it to .sskeyf, then remove .sskey so
-// the keychain entry is no longer needed.  Runs at most once per install.
-function migrateFromSafeStorage() {
-  const legacyPath = osKeyPath()
-  const newPath    = fallbackKeyPath()
-
-  if (!fs.existsSync(legacyPath) || fs.existsSync(newPath)) return
-
-  try {
-    const { safeStorage } = require('electron')
-    if (!safeStorage.isEncryptionAvailable()) return
-
-    const KEY_TAG = 'ss2:'
-    const decoded = safeStorage.decryptString(fs.readFileSync(legacyPath))
-    const raw = decoded.startsWith(KEY_TAG) ? decoded.slice(KEY_TAG.length) : null
-    if (raw && /^[A-Za-z0-9_-]{43,}$/.test(raw)) {
-      ensureDir(newPath)
-      fs.writeFileSync(newPath, raw, { mode: 0o600 })
-    }
-  } catch {
-    // If migration fails the app generates a fresh key — stored prefs are lost
-    // but this is non-fatal.
-  } finally {
-    try { fs.unlinkSync(legacyPath) } catch {}
-  }
 }
 
 // ─── Machine identity ─────────────────────────────────────────────────────────
