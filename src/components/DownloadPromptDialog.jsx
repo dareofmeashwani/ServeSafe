@@ -12,7 +12,7 @@ export function DownloadPromptDialog({ prompt, onDone }) {
   }
 
   return (
-    <div className="panel-overlay" onClick={() => respond('cancel')}>
+    <div className="dialog-overlay" onClick={() => respond('cancel')}>
       <div className="download-prompt-card" onClick={e => e.stopPropagation()}>
         <div className="download-prompt-header">
           <DownloadIcon size={18} />

@@ -750,11 +750,15 @@ function setupSession(sess, { incognito = false } = {}) {
       return
     }
 
-    // Pause immediately — do not start writing to disk until the user confirms.
+    const dlId = `dl_${Date.now()}_${Math.random().toString(36).slice(2)}`
+
+    // Set a placeholder save path so Electron doesn't show its native save dialog,
+    // then pause so no bytes are written until the user confirms.
+    const tempPath = path.join(app.getPath('temp'), `ss_pending_${dlId}`)
+    item.setSavePath(tempPath)
     item.pause()
 
-    const dlId = `dl_${Date.now()}_${Math.random().toString(36).slice(2)}`
-    pendingDownloads.set(dlId, item)
+    pendingDownloads.set(dlId, { item, tempPath })
 
     for (const ws of windowStates.values()) {
       sendToWindow(ws, 'download-prompt', { id: dlId, url: item.getURL(), filename: item.getFilename() })
@@ -1476,18 +1480,23 @@ ipcMain.handle('download-show', requireUnlocked((_, { savePath }) => {
 // ─── IPC: Download prompt response ────────────────────────────────────────────
 // Renderer sends action: 'copy' | 'save' | 'cancel'
 ipcMain.handle('download-prompt-response', requireUnlocked(async (event, { id, action }) => {
-  const item = pendingDownloads.get(id)
-  if (!item) return
+  const pending = pendingDownloads.get(id)
+  if (!pending) return
   pendingDownloads.delete(id)
+
+  const { item, tempPath } = pending
+  const cleanupTemp = () => { try { require('fs').unlinkSync(tempPath) } catch {} }
 
   if (action === 'copy') {
     clipboard.writeText(item.getURL())
     item.cancel()
+    cleanupTemp()
     return
   }
 
   if (action === 'cancel') {
     item.cancel()
+    cleanupTemp()
     return
   }
 
@@ -1500,9 +1509,11 @@ ipcMain.handle('download-prompt-response', requireUnlocked(async (event, { id, a
 
   if (canceled || !filePath) {
     item.cancel()
+    cleanupTemp()
     return
   }
 
+  // Override the placeholder path with the user's chosen path, then resume.
   item.setSavePath(filePath)
 
   const dlId = id
