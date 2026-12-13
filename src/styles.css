@@ -498,3 +498,76 @@ input { font: inherit; color: var(--text); }
   transition: background 0.12s;
 }
 .lock-exit-btn:hover { background: var(--btn-hover); }
+
+/* ── Download confirmation dialog ──────────────────────────────────────────── */
+.download-prompt-card {
+  -webkit-app-region: no-drag;
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.35);
+  width: 380px;
+  max-width: 92vw;
+  padding: 18px 20px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.download-prompt-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 14px;
+}
+.download-prompt-header > span { flex: 1 }
+.download-prompt-close {
+  background: none; border: none; cursor: pointer;
+  color: var(--text-muted); padding: 2px; border-radius: 4px;
+}
+.download-prompt-close:hover { background: var(--btn-hover) }
+.download-prompt-filename {
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.download-prompt-url {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.download-prompt-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+.download-prompt-btn {
+  flex: 1;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+.download-prompt-btn-primary {
+  background: var(--accent, #0a84ff);
+  color: #fff;
+  border-color: transparent;
+}
+.download-prompt-btn-primary:hover { filter: brightness(1.1) }
+.download-prompt-btn-secondary {
+  background: var(--btn-bg);
+  color: inherit;
+}
+.download-prompt-btn-secondary:hover { background: var(--btn-hover) }
+.download-prompt-btn-cancel {
+  background: none;
+  color: var(--text-muted);
+}
+.download-prompt-btn-cancel:hover { background: var(--btn-hover) }

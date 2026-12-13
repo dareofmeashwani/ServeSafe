@@ -3,6 +3,7 @@ import { TabBar, AddressBar, HistoryPanel, BookmarksPanel, NewTabPage } from './
 import { CertWarning } from './components/CertWarning.jsx'
 import { PermissionToast } from './components/PermissionToast.jsx'
 import { DownloadBar } from './components/DownloadBar.jsx'
+import { DownloadPromptDialog } from './components/DownloadPromptDialog.jsx'
 import { PrivacyPanel } from './components/PrivacyPanel.jsx'
 import { SettingsPanel } from './components/SettingsPanel.jsx'
 import { LockScreen } from './components/LockScreen.jsx'
@@ -132,6 +133,7 @@ function BrowserApp() {
 
   // ── Downloads ────────────────────────────────────────────────────────────────
   const [downloads, setDownloads] = useState([])
+  const [downloadPrompt, setDownloadPrompt] = useState(null)
 
   // ── Misc ─────────────────────────────────────────────────────────────────────
   const [bookmarks, setBookmarks] = useState([])
@@ -232,6 +234,7 @@ function BrowserApp() {
       api.on('https-only-blocked', ({ url }) => setHttpsBlockedUrl(url)),
 
       // Downloads — non-urgent, deferred
+      api.on('download-prompt', (prompt) => setDownloadPrompt(prompt)),
       api.on('download-started', (dl) => startTransition(() => setDownloads(prev => [...prev, dl]))),
       api.on('download-updated', ({ id, state, received, total }) =>
         startTransition(() => setDownloads(prev => prev.map(d => d.id === id ? { ...d, state, received, total } : d)))
@@ -517,6 +520,9 @@ function BrowserApp() {
           onDeny={handlePermDeny}
         />
       )}
+
+      {/* Download confirmation dialog */}
+      <DownloadPromptDialog prompt={downloadPrompt} onDone={() => setDownloadPrompt(null)} />
 
       {/* Download bar */}
       <DownloadBar

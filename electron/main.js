@@ -291,6 +291,7 @@ function sendToWindow(ws, channel, payload) {
 // ─── Global state (shared across all windows) ─────────────────────────────────
 const incognitoTabs = new Set()  // tabIds using the incognito session (globally unique)
 const downloads = []             // in-memory download list, shown in all windows
+const pendingDownloads = new Map() // id -> { item } — awaiting user confirm
 
 // Pending permission requests: id -> callback (keyed globally; permissions span windows)
 const pendingPermissions = new Map()
@@ -749,24 +750,15 @@ function setupSession(sess, { incognito = false } = {}) {
       return
     }
 
-    const dlId = `dl_${Date.now()}`
-    const filename = item.getFilename()
-    const dl = { id: dlId, filename, url: item.getURL(), state: 'progressing', received: 0, total: item.getTotalBytes(), savePath: '' }
-    downloads.push(dl)
-    for (const ws of windowStates.values()) sendToWindow(ws, 'download-started', { ...dl })
+    // Pause immediately — do not start writing to disk until the user confirms.
+    item.pause()
 
-    item.on('updated', (_, state) => {
-      dl.state = state
-      dl.received = item.getReceivedBytes()
-      dl.total = item.getTotalBytes()
-      for (const ws of windowStates.values()) sendToWindow(ws, 'download-updated', { id: dlId, state, received: dl.received, total: dl.total })
-    })
+    const dlId = `dl_${Date.now()}_${Math.random().toString(36).slice(2)}`
+    pendingDownloads.set(dlId, item)
 
-    item.once('done', (_, state) => {
-      dl.state = state
-      dl.savePath = item.getSavePath()
-      for (const ws of windowStates.values()) sendToWindow(ws, 'download-done', { id: dlId, state, savePath: dl.savePath, filename })
-    })
+    for (const ws of windowStates.values()) {
+      sendToWindow(ws, 'download-prompt', { id: dlId, url: item.getURL(), filename: item.getFilename() })
+    }
   })
 }
 
@@ -1479,6 +1471,60 @@ ipcMain.handle('download-show', requireUnlocked((_, { savePath }) => {
   if (typeof savePath === 'string' && downloads.some(d => d.savePath === savePath)) {
     shell.showItemInFolder(savePath)
   }
+}))
+
+// ─── IPC: Download prompt response ────────────────────────────────────────────
+// Renderer sends action: 'copy' | 'save' | 'cancel'
+ipcMain.handle('download-prompt-response', requireUnlocked(async (event, { id, action }) => {
+  const item = pendingDownloads.get(id)
+  if (!item) return
+  pendingDownloads.delete(id)
+
+  if (action === 'copy') {
+    clipboard.writeText(item.getURL())
+    item.cancel()
+    return
+  }
+
+  if (action === 'cancel') {
+    item.cancel()
+    return
+  }
+
+  // action === 'save' — ask for save location then resume
+  const win = BrowserWindow.fromWebContents(event.sender) || BrowserWindow.getFocusedWindow()
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    defaultPath: item.getFilename(),
+    title: 'Save file',
+  })
+
+  if (canceled || !filePath) {
+    item.cancel()
+    return
+  }
+
+  item.setSavePath(filePath)
+
+  const dlId = id
+  const filename = item.getFilename()
+  const dl = { id: dlId, filename, url: item.getURL(), state: 'progressing', received: 0, total: item.getTotalBytes(), savePath: '' }
+  downloads.push(dl)
+  for (const ws of windowStates.values()) sendToWindow(ws, 'download-started', { ...dl })
+
+  item.on('updated', (_, state) => {
+    dl.state = state
+    dl.received = item.getReceivedBytes()
+    dl.total = item.getTotalBytes()
+    for (const ws of windowStates.values()) sendToWindow(ws, 'download-updated', { id: dlId, state, received: dl.received, total: dl.total })
+  })
+
+  item.once('done', (_, state) => {
+    dl.state = state
+    dl.savePath = item.getSavePath()
+    for (const ws of windowStates.values()) sendToWindow(ws, 'download-done', { id: dlId, state, savePath: dl.savePath, filename })
+  })
+
+  item.resume()
 }))
 
 // ─── IPC: Tracker stats ────────────────────────────────────────────────────────

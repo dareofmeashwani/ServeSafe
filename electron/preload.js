@@ -62,6 +62,7 @@ contextBridge.exposeInMainWorld('browser', {
   getDownloads: () => ipcRenderer.invoke('downloads-get'),
   openDownload: (savePath) => ipcRenderer.invoke('download-open', { savePath }),
   showDownload: (savePath) => ipcRenderer.invoke('download-show', { savePath }),
+  respondToDownloadPrompt: (id, action) => ipcRenderer.invoke('download-prompt-response', { id, action }),
 
   // ── Tracker stats ─────────────────────────────────────────────────────────
   getTrackerStats: (tabId) => ipcRenderer.invoke('tracker-stats-get', { tabId }),
